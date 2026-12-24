@@ -1,0 +1,54 @@
+name: Refresh policy data
+
+on:
+  schedule:
+    # Every 6 hours; changes are committed only when generated data changes.
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: refresh-policy-data
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install nftables validator
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq nftables
+
+      - name: Generate CN, opencode.ai, and Tailscale policy data
+        run: python3 scripts/generate.py --out generated --dist dist
+
+      - name: Validate generated data and bundle
+        run: |
+          python3 tests/test_policy_data.py
+          bash tests/nft_validate.sh
+
+      - name: Commit generated data if changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add generated dist
+          if git diff --cached --quiet; then
+            echo "No policy data changes"
+          else
+            git commit -m "chore(policy-data): refresh CN/opencode/tailscale data"
+            git push
+          fi
