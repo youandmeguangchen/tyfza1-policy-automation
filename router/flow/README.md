@@ -30,7 +30,9 @@ Existing policy-routing init scripts/chains should be disabled/retired during cu
 
 ## Routing behavior
 
-`fw4` chain `tyfza1_flow_prerouting` at `mangle - 4` marks eligible TCP/UDP packets with `mark` (default `0x666`), which selects `table 888` (`ip rule 100`). `tyfza1-flow apply` also ensures the direct guardrail rule `pref 90 fwmark 0x100 lookup main` and the table default route via `next_hop dev lan_dev`.
+`fw4` chain `tyfza1_flow_prerouting` at `mangle - 4` marks eligible TCP/UDP packets with `mark` (default `0x666`) and sets conntrack mark bit `0x40000000`; the mark selects `table 888` (`ip rule 100`). `tyfza1-flow apply` also ensures the direct guardrail rule `pref 90 fwmark 0x100 lookup main` and the table default route via `next_hop dev lan_dev`.
+
+A companion chain `tyfza1_flow_forward_guard` (forward hook, `filter - 5`) clears the DPI/offload gate bit (`0x80000000`) only for those proxied flows (`ct mark & 0x40000000`). This keeps hardware flowtable offload off proxied traffic, because offloading policy-routed flows bypasses table 888 / the downstream proxy path and breaks connections after the first few packets. Other flows keep the existing DPI offload gate and hardware offload behavior unchanged.
 
 Always skipped (never marked):
 
