@@ -1,0 +1,13 @@
+{
+	"admin/network/tyfza1_flow": {
+		"title": "TYFZA1 Flow Control",
+		"order": 59,
+		"action": {
+			"type": "view",
+			"path": "tyfza1-flow/main"
+		},
+		"depends": {
+			"acl": [ "luci-app-tyfza1-flow" ]
+		}
+	}
+}

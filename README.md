@@ -30,6 +30,7 @@ Public policy-data automation for an OpenWrt/fw4 router doing direct/CN classifi
   - snapshot previous files/UCI config, run `fw4 check`, reload firewall/QoS, run health checks, and automatically restore the previous state if validation/apply fails;
   - threat sync owns only `tyfza1_bad_domains*` UCI `app_limit` sections and supports a router-local `DPI_DOMAIN_ALLOWLIST`; it never embeds local addresses or allowlists in this repository;
   - use exclusive locks, retry failed downloads, and keep only recent backups.
+- **Flow Control app** (`router/flow/`): custom LuCI + rpcd/ucode + BusyBox-ash controller for per-client IPv4 policy routing, DNS query tooling, and automatic DNS fallback when the downstream proxy/DNS node is unhealthy (see `router/flow/README.md`); router-specific addresses and UCI stay local.
 
 ## Sources and safety constraints
 

@@ -1,0 +1,15 @@
+{
+	"luci-app-tyfza1-flow": {
+		"description": "TYFZA1 flow control: per-client policy routing, DNS failover and DNS query tool",
+		"read": {
+			"ubus": {
+				"luci.tyfza1-flow": [ "status", "dns_query", "logs" ]
+			}
+		},
+		"write": {
+			"ubus": {
+				"luci.tyfza1-flow": [ "save_config", "apply", "probe" ]
+			}
+		}
+	}
+}
