@@ -33,12 +33,15 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq nftables
 
-      - name: Generate CN, opencode.ai, and Tailscale policy data
-        run: python3 scripts/generate.py --out generated --dist dist
+      - name: Generate CN, opencode.ai, Tailscale, and threat policy data
+        run: |
+          python3 scripts/generate.py --out generated --dist dist
+          python3 scripts/generate_threat.py --out generated --dist dist
 
-      - name: Validate generated data and bundle
+      - name: Validate generated data and bundles
         run: |
           python3 tests/test_policy_data.py
+          python3 tests/test_threat_data.py
           bash tests/nft_validate.sh
 
       - name: Commit generated data if changed
@@ -49,6 +52,6 @@ jobs:
           if git diff --cached --quiet; then
             echo "No policy data changes"
           else
-            git commit -m "chore(policy-data): refresh CN/opencode/tailscale data"
+            git commit -m "chore(policy-data): refresh CN/opencode/tailscale/threat data"
             git push
           fi

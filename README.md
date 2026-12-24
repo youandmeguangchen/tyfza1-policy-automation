@@ -13,18 +13,23 @@ Public policy-data automation for an OpenWrt/fw4 router doing direct/CN classifi
   - `dist/tyfza1-policy-bundle.tar.gz`
   - `dist/tyfza1-policy-bundle.tar.gz.sha256`
   - Contains exactly `12-direct-generated.nft`, `15-cn-ipv4.nft`, and `manifest.txt`.
+- **Threat data** (`generated/16-bad-dst.nft`, `generated/dpi-block-domains.txt`, `generated/threat-manifest.txt`):
+  - `bad_dst_v4` / `bad_dst_enforce`: exact public malicious/C2 IPv4 hosts from Feodo Tracker recommended, C2IntelFeeds, and OpenShield C2 feeds; private/CGNAT/reserved/CIDR tokens and a generic public resolver/NTP allowlist are excluded. Forward drop hook is `filter - 10`; packets carrying the direct guardrail mark bit `0x100` are skipped.
+  - `dpi-block-domains.txt`: strict hostname domains from the public URLhaus malware-filter domain feed (GitLab primary, pages.dev fallback), for application through the router's `rtl9617c_qos_v2` DPI `app_limit` block sections.
+  - `dist/tyfza1-threat-bundle.tar.gz` + `.sha256`: deterministic bundle containing exactly `16-bad-dst.nft`, `dpi-block-domains.txt`, and `manifest.txt`.
 - **Scheduled GitHub Actions workflow** (`.github/workflows/policy-data.yml`):
   - runs every 6 hours and on `workflow_dispatch`;
-  - fetches public sources, generates files, validates Python invariants and nftables syntax;
+  - fetches public sources, generates policy and threat files, validates Python invariants and nftables syntax;
   - commits only when generated output actually changes.
 - **Fail-safe generation**:
   - generator writes nothing to `generated/`/`dist/` until all fetches, sanity thresholds, public-IP checks, and set parsing succeed;
   - a failed fetch/DNS/validation stops the workflow and leaves the last known-good commit untouched.
-- **Router-side safe sync script** (`router/tyfza1-policy-sync.sh`):
-  - tries multiple public mirrors (raw GitHub, jsDelivr, github.com raw) for resilience;
-  - verifies the bundle SHA-256 before touching router files;
-  - snapshots previous files, runs `fw4 check`, reloads firewall, runs health checks, and automatically restores the previous files if validation/apply fails;
-  - uses an exclusive lock, retries failed downloads, and keeps only recent backups.
+- **Router-side safe sync scripts** (`router/tyfza1-policy-sync.sh`, `router/tyfza1-threat-sync.sh`):
+  - try multiple public mirrors (raw GitHub, jsDelivr, github.com raw) for resilience;
+  - verify the bundle SHA-256 before touching router files;
+  - snapshot previous files/UCI config, run `fw4 check`, reload firewall/QoS, run health checks, and automatically restore the previous state if validation/apply fails;
+  - threat sync owns only `tyfza1_bad_domains*` UCI `app_limit` sections and supports a router-local `DPI_DOMAIN_ALLOWLIST`; it never embeds local addresses or allowlists in this repository;
+  - use exclusive locks, retry failed downloads, and keep only recent backups.
 
 ## Sources and safety constraints
 
@@ -32,7 +37,8 @@ Public policy-data automation for an OpenWrt/fw4 router doing direct/CN classifi
 - opencode.ai and Tailscale domains are resolved via DoH (Cloudflare/Google JSON API), with system-DNS fallback if configured.
 - Tailscale DERP map nodes come directly from Tailscale's public DERP map; no Tailscale auth/API secrets are needed.
 - No router credentials, private keys, VPS addresses, LAN topology, or firewall secrets are stored in this repository.
-- Generated files are data-only; router-specific policy (VPS/private/CN rules, Tailscale UDP host exception, table management) stays on the router or in private backups.
+- Threat feeds are public: Feodo Tracker recommended IPs, C2IntelFeeds IPC2s, OpenShield C2 IPv4, and URLhaus malware-filter domains. Only data-derived thresholds/hashes are checked in; router-specific allowlists, DPI block activation, and nft persistence stay router-local.
+- Generated files are data-only; router-specific policy (VPS/private/CN rules, Tailscale UDP host exception, local threat allowlist, table management) stays on the router or in private backups.
 
 ## Router-side Tailscale direct notes
 
@@ -42,7 +48,9 @@ Marking control/DERP destination IPs handles Tailscale's HTTPS control plane and
 
 ```sh
 python3 scripts/generate.py --out generated --dist dist --dns-mode system
+python3 scripts/generate_threat.py --out generated --dist dist
 python3 tests/test_policy_data.py
+python3 tests/test_threat_data.py
 # Requires nft installed:
 bash tests/nft_validate.sh
 ```

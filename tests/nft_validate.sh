@@ -9,11 +9,13 @@ cat > "$tmp_file" <<EOF
 table inet policy_test {
     include "$repo_root/generated/12-direct-generated.nft"
     include "$repo_root/generated/15-cn-ipv4.nft"
+    include "$repo_root/generated/16-bad-dst.nft"
     chain policy_test_forward {
         type filter hook prerouting priority mangle - 5; policy accept;
         ip daddr @direct_opencode_v4 counter
         ip daddr @direct_tailscale_v4 counter
         ip daddr @cn_ipv4 counter
+        ip daddr @bad_dst_v4 counter
     }
 }
 EOF
