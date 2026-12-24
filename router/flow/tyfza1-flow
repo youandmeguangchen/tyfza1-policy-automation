@@ -117,7 +117,7 @@ render_nft() {
     printf '\tip daddr %s return comment "tyfza1-flow:skip-n3450-vps-destination"\n' "$(nft_set_list "$G_SKIP_DST")"
     printf '\tip daddr @cn_ipv4 return comment "tyfza1-flow:skip-cn-destination"\n'
     if [ "$G_MODE" = "all_lan" ]; then
-        printf '\tmeta l4proto { tcp, udp } meta mark set %s ct mark set ct mark | 0x40000000 counter comment "tyfza1-flow:all-lan"\n' "$G_MARK"
+        printf '\tmeta l4proto { tcp, udp } meta mark set %s counter comment "tyfza1-flow:all-lan"\n' "$G_MARK"
         RULE_COUNT=1
     else
         sections="$(uci -q show "$PKG" 2>/dev/null | sed -n "s/^$PKG\.\([^.]*\)=rule$/\1/p")"
@@ -133,17 +133,13 @@ render_nft() {
                 valid_ipv4_cidr "$dst" || { echo "invalid dst in rule $sec" >&2; return 1; }
             fi
             if [ -n "$dst" ]; then
-                printf '\tip saddr %s ip daddr %s meta l4proto { tcp, udp } meta mark set %s ct mark set ct mark | 0x40000000 counter comment "tyfza1-flow:%s"\n' "$src" "$dst" "$G_MARK" "$sec"
+                printf '\tip saddr %s ip daddr %s meta l4proto { tcp, udp } meta mark set %s counter comment "tyfza1-flow:%s"\n' "$src" "$dst" "$G_MARK" "$sec"
             else
-                printf '\tip saddr %s meta l4proto { tcp, udp } meta mark set %s ct mark set ct mark | 0x40000000 counter comment "tyfza1-flow:%s"\n' "$src" "$G_MARK" "$sec"
+                printf '\tip saddr %s meta l4proto { tcp, udp } meta mark set %s counter comment "tyfza1-flow:%s"\n' "$src" "$G_MARK" "$sec"
             fi
             RULE_COUNT=$((RULE_COUNT + 1))
         done
     fi
-    printf '}\n'
-    printf 'chain tyfza1_flow_forward_guard {\n'
-    printf '\ttype filter hook forward priority filter - 5; policy accept;\n'
-    printf '\tmeta l4proto { tcp, udp } ct mark & 0x40000000 == 0x40000000 ct mark set ct mark & 0x7fffffff counter comment "tyfza1-flow:skip-flow-offload"\n'
     printf '}\n'
 }
 
