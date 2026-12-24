@@ -40,6 +40,17 @@ TARGET_FILE="16-bad-dst.nft"
 UCI_CONFIG="/etc/config/$UCI_PACKAGE"
 WORK=""
 
+sort_unique_in_place() {
+    file="$1"
+    tmp="$file.tmp.$$"
+    if sort -u "$file" > "$tmp" 2>/dev/null; then
+        mv "$tmp" "$file"
+    else
+        rm -f "$tmp"
+        return 1
+    fi
+}
+
 log() {
     msg="$(date -Is 2>/dev/null || date) $*"
     printf '%s\n' "$msg" >> "$LOG_FILE" 2>/dev/null || true
@@ -165,7 +176,7 @@ while IFS= read -r line || [ -n "$line" ]; do
         printf '%s\n' "$line" >> "$domains_file"
     fi
 done < "$STAGE/dpi-block-domains.txt"
-sort -u "$domains_file" -o "$domains_file" 2>/dev/null || die "cannot sort filtered DPI domains"
+sort_unique_in_place "$domains_file" || die "cannot sort filtered DPI domains"
 desired_count="$(wc -l < "$domains_file" | tr -d ' ')"
 manifest_dpi_count="$(sed -n 's/^dpi_domains_count=//p' "$STAGE/manifest.txt" | head -n 1)"
 [ -n "$desired_count" ] && [ "$desired_count" -gt 0 ] || die "no usable DPI domains after local allowlist filter"
@@ -190,7 +201,7 @@ for sid in $old_sections; do
 done
 current_raw_count="$(grep -cv '^$' "$current_domains" 2>/dev/null || true)"
 [ -n "$current_raw_count" ] || current_raw_count=0
-sort -u "$current_domains" -o "$current_domains" 2>/dev/null || true
+sort_unique_in_place "$current_domains" 2>/dev/null || true
 desired_hash="$(sha256sum "$domains_file" | awk '{print $1}')"
 current_hash="$(sha256sum "$current_domains" | awk '{print $1}')"
 if [ "$old_count" -eq 0 ] || [ "$domains_match" -ne 1 ] || [ "$current_raw_count" -ne "$desired_count" ] || [ "$desired_hash" != "$current_hash" ]; then
