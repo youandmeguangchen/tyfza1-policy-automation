@@ -188,6 +188,10 @@ return view.extend({
 				? ('' + count + ' 条' + ((expected && expected !== count) ? '（同步清单 ' + expected + ' 条）' : ''))
 				: '未加载';
 			var chainText = t.rules_present ? 'bad_dst_enforce 运行中' : '未检测到';
+			var dropText = t.rules_present
+				? ('目标命中丢包 ' + (t.bad_dst_drop_packets || 0) + ' 个 / ' + (t.bad_dst_drop_bytes || 0)
+					+ ' 字节；源命中丢包 ' + (t.bad_dst_src_drop_packets || 0) + ' 个 / ' + (t.bad_dst_src_drop_bytes || 0) + ' 字节')
+				: '—';
 			var dpiText = '—';
 			if (t.dpi_available) {
 				dpiText = (t.dpi_enabled ? '已启用' : '已关闭')
@@ -201,6 +205,7 @@ return view.extend({
 				['恶意 IP 集合', pill(loaded ? '已加载' : '未加载', loaded ? '#2e7d32' : '#c62828')],
 				['恶意 IP 数量', countText],
 				['防火墙规则链', chainText],
+				['恶意 IP 拦截计数', dropText],
 				['最近同步时间', fmtTime(t.last_success)],
 				['IP 数据源', t.bad_dst_feeds || '—'],
 				['规则校验 SHA256', t.bad_dst_nft_sha256 ? (String(t.bad_dst_nft_sha256).slice(0, 16) + '…') : '—'],
@@ -289,7 +294,7 @@ return view.extend({
 			E('div', { style: 'margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;align-items:center' }, [inpThreatIp, btnThreatLookup, btnThreatList, btnThreatRefresh]),
 			threatLookupOut,
 			threatListOut,
-			E('p', { class: 'cbi-section-descr', style: 'margin-top:8px' }, '恶意 IP 与 DPI 阻断域名由 GitHub Actions 每 6 小时生成，路由器自动同步并在校验失败时回滚。本面板只读，不会修改集合或阻断规则。')
+			E('p', { class: 'cbi-section-descr', style: 'margin-top:8px' }, '恶意 IP 与 DPI 阻断域名由 GitHub Actions 每 6 小时生成，路由器自动同步并在校验失败时回滚。本面板只读，不会修改集合或阻断规则；恶意 IP 拦截计数自上次 fw4 重载起累计。')
 		]);
 
 		// ----- routing form -----

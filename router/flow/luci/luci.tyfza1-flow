@@ -483,11 +483,29 @@ function load_bad_dst_set() {
 	return { ok: true, values: vals, elements: elements, raw_entries: length(elems) };
 }
 
+function parse_bad_dst_counters() {
+	let r = run_cmd('nft list chain inet fw4 ' + BAD_DST_CHAIN + ' 2>/dev/null');
+	let out = { available: r.ok, dst_packets: 0, dst_bytes: 0, src_packets: 0, src_bytes: 0 };
+	if (!r.ok)
+		return out;
+	let m = match(r.output, /ip daddr @bad_dst_v4 counter packets ([0-9]+) bytes ([0-9]+) drop/);
+	if (m) {
+		out.dst_packets = as_int(m[1]);
+		out.dst_bytes = as_int(m[2]);
+	}
+	m = match(r.output, /ip saddr @bad_dst_v4 counter packets ([0-9]+) bytes ([0-9]+) drop/);
+	if (m) {
+		out.src_packets = as_int(m[1]);
+		out.src_bytes = as_int(m[2]);
+	}
+	return out;
+}
+
 function threat_status_payload() {
 	let st = parse_kv(read_text(THREAT_STATE) || '');
 	let set = load_bad_dst_set();
 	let dpi = parse_kv(read_text(DPI_STATUS) || '');
-	let chain = run_cmd('nft list chain inet fw4 ' + BAD_DST_CHAIN + ' >/dev/null 2>&1');
+	let chain = parse_bad_dst_counters();
 	let out = {
 		ok: true,
 		loaded: set.ok,
@@ -498,7 +516,11 @@ function threat_status_payload() {
 		bundle_sha256: st['bundle_sha256'] || null,
 		bad_dst_feeds: st['bad_dst_ip_feeds'] || '',
 		last_success: st['time'] || null,
-		rules_present: chain.ok,
+		rules_present: chain.available,
+		bad_dst_drop_packets: chain.dst_packets,
+		bad_dst_drop_bytes: chain.dst_bytes,
+		bad_dst_src_drop_packets: chain.src_packets,
+		bad_dst_src_drop_bytes: chain.src_bytes,
 		dpi_available: dpi['enabled'] != null,
 		dpi_enabled: dpi['enabled'] === '1',
 		dpi_blocked_dom_rules: as_int(dpi['blocked_dom_rules']),

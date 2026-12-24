@@ -63,7 +63,7 @@ Health probes only prove gateway reachability plus DNS responsiveness. If the ga
 
 Menu: **Network → TYFZA1 Flow Control** (`admin/network/tyfza1_flow`).
 
-The page shows runtime status/DNS mode/counters, a read-only threat-intel panel (malicious IP set count/loaded state, sync time, on-demand IP lookup and full set listing, plus DPI blocked-domain counters), edits pilot rules and health thresholds, runs immediate probes, queries a domain through router dnsmasq and downstream DNS side by side, and tails logs. `save_config` rewrites `tyfza1_flow` UCI (validated IPs/CIDR/numbers) and invokes `apply`; on apply failure it restores the prior UCI config and reloads.
+The page shows runtime status/DNS mode/counters, a read-only threat-intel panel (malicious IP set count/loaded state, drop counters since last fw4 reload, sync time, on-demand IP lookup and full set listing, plus DPI blocked-domain counters), edits pilot rules and health thresholds, runs immediate probes, queries a domain through router dnsmasq and downstream DNS side by side, and tails logs. `save_config` rewrites `tyfza1_flow` UCI (validated IPs/CIDR/numbers) and invokes `apply`; on apply failure it restores the prior UCI config and reloads.
 
 ubus object `luci.tyfza1-flow` methods: `status`, `save_config`, `apply`, `probe`, `dns_query`, `logs`, `threat_status`, `threat_list`, `threat_lookup` (the three `threat_*` methods are read-only).
 
