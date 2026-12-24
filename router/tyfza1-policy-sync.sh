@@ -4,7 +4,9 @@
 # and automatically roll back on any failure.
 #
 # Config (optional): /etc/tyfza1-policy-sync.conf
-#   REPO_RAW_BASE='https://raw.githubusercontent.com/youandmeguangchen/tyfza1-policy-automation/main/dist'
+#   REPO_BASE_URLS='https://raw.githubusercontent.com/youandmeguangchen/tyfza1-policy-automation/main/dist https://cdn.jsdelivr.net/gh/youandmeguangchen/tyfza1-policy-automation@main/dist'
+#
+# Multiple mirrors are tried in order; each downloaded bundle is verified by SHA-256.
 #
 # This script is intentionally dependency-light for OpenWrt/BusyBox ash.
 
@@ -16,14 +18,15 @@ if [ -r "$CONF" ]; then
     . "$CONF"
 fi
 
-: "${REPO_RAW_BASE:=https://raw.githubusercontent.com/youandmeguangchen/tyfza1-policy-automation/main/dist}"
+: "${REPO_BASE_URLS:=https://raw.githubusercontent.com/youandmeguangchen/tyfza1-policy-automation/main/dist https://cdn.jsdelivr.net/gh/youandmeguangchen/tyfza1-policy-automation@main/dist https://github.com/youandmeguangchen/tyfza1-policy-automation/raw/main/dist}"
 : "${NFT_DIR:=/etc/nftables.d}"
 : "${BACKUP_ROOT:=/root/tyfza1-policy-sync-backups}"
 : "${STATE_FILE:=/root/tyfza1-policy-sync.last-success}"
 : "${LOG_FILE:=/var/log/tyfza1-policy-sync.log}"
 : "${LOCK_FILE:=/var/lock/tyfza1-policy-sync.lock}"
 : "${KEEP_BACKUPS:=10}"
-: "${HTTP_TIMEOUT:=45}"
+: "${HTTP_CONNECT_TIMEOUT:=6}"
+: "${HTTP_MAX_TIME:=20}"
 
 BUNDLE_NAME="tyfza1-policy-bundle.tar.gz"
 TARGET_FILES="12-direct-generated.nft 15-cn-ipv4.nft"
@@ -65,35 +68,46 @@ STAGE="$WORK/stage"
 mkdir -p "$STAGE"
 
 download_pair() {
+    base="$1"
     rm -f "$BUNDLE" "$BUNDLE_SHA"
-    curl -fSsL --retry 2 --retry-delay 2 --connect-timeout 10 --max-time "$HTTP_TIMEOUT" \
-        -o "$BUNDLE_SHA" "$REPO_RAW_BASE/$BUNDLE_NAME.sha256" || return 1
-    curl -fSsL --retry 2 --retry-delay 2 --connect-timeout 10 --max-time "$HTTP_TIMEOUT" \
-        -o "$BUNDLE" "$REPO_RAW_BASE/$BUNDLE_NAME" || return 1
+    curl -fSsL --retry 1 --retry-delay 1 --connect-timeout "$HTTP_CONNECT_TIMEOUT" --max-time "$HTTP_MAX_TIME" \
+        -o "$BUNDLE_SHA" "$base/$BUNDLE_NAME.sha256" || return 1
+    curl -fSsL --retry 1 --retry-delay 1 --connect-timeout "$HTTP_CONNECT_TIMEOUT" --max-time "$HTTP_MAX_TIME" \
+        -o "$BUNDLE" "$base/$BUNDLE_NAME" || return 1
     expected="$(awk 'NR==1 {print $1}' "$BUNDLE_SHA")"
     printf '%s\n' "$expected" | grep -Eq '^[0-9a-fA-F]{64}$' || {
-        log "invalid SHA-256 sidecar content"
+        log "invalid SHA-256 sidecar content from $base"
         return 1
     }
     actual="$(sha256sum "$BUNDLE" | awk '{print $1}')"
     if [ "$actual" != "$expected" ]; then
-        log "bundle SHA-256 mismatch (expected $expected actual $actual)"
+        log "bundle SHA-256 mismatch from $base (expected $expected actual $actual)"
         return 1
     fi
-    log "bundle verified sha256=$actual"
+    log "bundle verified from $base sha256=$actual"
     return 0
+}
+
+try_download_bases() {
+    for base in $REPO_BASE_URLS; do
+        if download_pair "$base"; then
+            return 0
+        fi
+        log "mirror failed: $base"
+    done
+    return 1
 }
 
 downloaded=0
 for attempt in 1 2 3; do
-    if download_pair; then
+    if try_download_bases; then
         downloaded=1
         break
     fi
-    log "download/verify attempt $attempt failed"
+    log "download/verify attempt $attempt failed across all mirrors"
     [ "$attempt" -lt 3 ] && sleep 5
 done
-[ "$downloaded" -eq 1 ] || die "download/checksum failed; keeping existing policy files"
+[ "$downloaded" -eq 1 ] || die "download/checksum failed across all mirrors; keeping existing policy files"
 
 list_ok=1
 entries="$(tar -tzf "$BUNDLE" 2>/dev/null | LC_ALL=C sort)" || list_ok=0

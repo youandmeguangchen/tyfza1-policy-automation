@@ -21,9 +21,10 @@ Public policy-data automation for an OpenWrt/fw4 router doing direct/CN classifi
   - generator writes nothing to `generated/`/`dist/` until all fetches, sanity thresholds, public-IP checks, and set parsing succeed;
   - a failed fetch/DNS/validation stops the workflow and leaves the last known-good commit untouched.
 - **Router-side safe sync script** (`router/tyfza1-policy-sync.sh`):
+  - tries multiple public mirrors (raw GitHub, jsDelivr, github.com raw) for resilience;
   - verifies the bundle SHA-256 before touching router files;
   - snapshots previous files, runs `fw4 check`, reloads firewall, runs health checks, and automatically restores the previous files if validation/apply fails;
-  - uses an exclusive lock and keeps only recent backups.
+  - uses an exclusive lock, retries failed downloads, and keeps only recent backups.
 
 ## Sources and safety constraints
 
