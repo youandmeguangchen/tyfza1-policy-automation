@@ -3,7 +3,7 @@
 		"description": "TYFZA1 flow control: per-client policy routing, DNS failover and DNS query tool",
 		"read": {
 			"ubus": {
-				"luci.tyfza1-flow": [ "status", "dns_query", "logs" ]
+				"luci.tyfza1-flow": [ "status", "dns_query", "logs", "threat_status", "threat_list", "threat_lookup" ]
 			}
 		},
 		"write": {

@@ -10,6 +10,9 @@ var callApply = rpc.declare({ object: 'luci.tyfza1-flow', method: 'apply', expec
 var callProbe = rpc.declare({ object: 'luci.tyfza1-flow', method: 'probe', expect: {}, reject: true });
 var callDnsQuery = rpc.declare({ object: 'luci.tyfza1-flow', method: 'dns_query', params: ['domain', 'target'], expect: {}, reject: true });
 var callLogs = rpc.declare({ object: 'luci.tyfza1-flow', method: 'logs', expect: {} });
+var callThreatStatus = rpc.declare({ object: 'luci.tyfza1-flow', method: 'threat_status', expect: {} });
+var callThreatList = rpc.declare({ object: 'luci.tyfza1-flow', method: 'threat_list', expect: {} });
+var callThreatLookup = rpc.declare({ object: 'luci.tyfza1-flow', method: 'threat_lookup', params: ['ip'], expect: {} });
 
 function note(msg, type) {
 	ui.addNotification(null, E('p', {}, msg), type || 'info');
@@ -79,12 +82,19 @@ return view.extend({
 	handleReset: null,
 
 	load: function() {
-		return Promise.all([callStatus(), callLogs()]);
+		return Promise.all([
+			callStatus(),
+			callLogs(),
+			Promise.resolve(callThreatStatus()).catch(function(err) {
+				return { ok: false, loaded: false, error: '威胁状态接口不可用：' + rpcErr(err) };
+			})
+		]);
 	},
 
 	render: function(data) {
 		var st = data[0] || {};
 		var lg = data[1] || { output: '' };
+		var threat = data[2] || {};
 		var g = st.global || {};
 		var rules = st.rules || [];
 		var runtime = st.runtime || {};
@@ -116,8 +126,15 @@ return view.extend({
 		}
 
 		function refreshAll() {
-			return Promise.all([callStatus(), callLogs()]).then(function(res) {
+			return Promise.all([
+				callStatus(),
+				callLogs(),
+				callThreatStatus().catch(function(err) {
+					return { ok: false, loaded: false, error: '威胁状态接口不可用：' + rpcErr(err) };
+				})
+			]).then(function(res) {
 				updateStatus(res[0]);
+				updateThreat(res[2]);
 				if (res[1] && res[1].output != null) logPre.textContent = res[1].output || '（暂无日志）';
 			});
 		}
@@ -154,6 +171,125 @@ return view.extend({
 			statusBody,
 			E('div', { style: 'margin-top:10px;display:flex;gap:8px;flex-wrap:wrap' }, [btnProbe, btnRefresh]),
 			E('p', { class: 'cbi-section-descr', style: 'margin-top:8px' }, 'N3450 连续失活达到阈值后，仅将 dnsmasq 上游回退到 ISP/resolvfile；分流规则标记、ip rule 和 table ' + (g.table || '888') + ' 保留（境外流量可能不可达，国内/直连不受影响）。恢复确认后自动切回 N3450 DNS。')
+		]);
+
+		// ----- threat intel (read-only) card -----
+		var threatBody = E('div', {});
+		var threatLookupOut = E('div', { style: 'margin-top:8px;min-height:1.2em' });
+		var threatListOut = E('div', { style: 'margin-top:8px' });
+		var inpThreatIp = E('input', { type: 'text', class: 'cbi-input-text', placeholder: '例如 8.8.8.8', style: 'width:200px' });
+
+		function renderThreatStatus(t) {
+			t = (t && typeof t === 'object') ? t : {};
+			var loaded = !!t.loaded;
+			var count = t.bad_dst_count || 0;
+			var expected = t.bad_dst_expected || 0;
+			var countText = loaded
+				? ('' + count + ' 条' + ((expected && expected !== count) ? '（同步清单 ' + expected + ' 条）' : ''))
+				: '未加载';
+			var chainText = t.rules_present ? 'bad_dst_enforce 运行中' : '未检测到';
+			var dpiText = '—';
+			if (t.dpi_available) {
+				dpiText = (t.dpi_enabled ? '已启用' : '已关闭')
+					+ '；阻断域名规则 ' + (t.dpi_blocked_dom_rules || 0) + ' 条'
+					+ (t.dpi_domains_expected ? '（同步清单 ' + t.dpi_domains_expected + ' 条）' : '')
+					+ '；累计拦截流 ' + (t.dpi_blocked_flows || 0)
+					+ '，包 ' + (t.dpi_blocked_pkts || 0)
+					+ '，字节 ' + (t.dpi_blocked_bytes || 0);
+			}
+			var rows = [
+				['恶意 IP 集合', pill(loaded ? '已加载' : '未加载', loaded ? '#2e7d32' : '#c62828')],
+				['恶意 IP 数量', countText],
+				['防火墙规则链', chainText],
+				['最近同步时间', fmtTime(t.last_success)],
+				['IP 数据源', t.bad_dst_feeds || '—'],
+				['规则校验 SHA256', t.bad_dst_nft_sha256 ? (String(t.bad_dst_nft_sha256).slice(0, 16) + '…') : '—'],
+				['DPI 阻断域名', dpiText]
+			];
+			if (t.error)
+				rows.push(['提示', E('span', { style: 'color:#c62828' }, t.error)]);
+			while (threatBody.firstChild) threatBody.removeChild(threatBody.firstChild);
+			threatBody.appendChild(tableRows(rows));
+		}
+
+		function updateThreat(t) {
+			renderThreatStatus(t);
+		}
+
+		var btnThreatLookup = E('button', {
+			type: 'button', class: 'btn cbi-button cbi-button-action',
+			click: function() {
+				var ip = trim(inpThreatIp.value);
+				while (threatLookupOut.firstChild) threatLookupOut.removeChild(threatLookupOut.firstChild);
+				if (!/^[0-9]{1,3}(\.[0-9]{1,3}){3}$/.test(ip)) {
+					threatLookupOut.appendChild(E('span', { style: 'color:#c62828' }, '请输入有效的 IPv4 地址。'));
+					return;
+				}
+				btnThreatLookup.disabled = true;
+				threatLookupOut.appendChild(E('span', {}, '正在查询...'));
+				callThreatLookup(ip).then(function(res) {
+					while (threatLookupOut.firstChild) threatLookupOut.removeChild(threatLookupOut.firstChild);
+					if (!res || !res.ok) {
+						threatLookupOut.appendChild(E('span', { style: 'color:#c62828' }, '查询失败：' + ((res && res.error) || '未知错误')));
+						return;
+					}
+					if (res.matched) {
+						threatLookupOut.appendChild(E('span', { style: 'color:#c62828;font-weight:600' }, '命中：' + res.ip + ' 位于恶意 IP 阻断集合（当前集合 ' + res.count + ' 条）'));
+					} else {
+						threatLookupOut.appendChild(E('span', { style: 'color:#2e7d32;font-weight:600' }, '未命中：' + res.ip + ' 不在恶意 IP 阻断集合（当前集合 ' + res.count + ' 条）'));
+					}
+				}).catch(function(err) {
+					while (threatLookupOut.firstChild) threatLookupOut.removeChild(threatLookupOut.firstChild);
+					threatLookupOut.appendChild(E('span', { style: 'color:#c62828' }, '查询失败：' + rpcErr(err)));
+				}).then(function() { btnThreatLookup.disabled = false; });
+			}
+		}, '查询 IP');
+
+		var btnThreatList = E('button', {
+			type: 'button', class: 'btn cbi-button cbi-button-action',
+			click: function() {
+				while (threatListOut.firstChild) threatListOut.removeChild(threatListOut.firstChild);
+				btnThreatList.disabled = true;
+				threatListOut.appendChild(E('p', {}, '正在读取集合...'));
+				callThreatList().then(function(res) {
+					while (threatListOut.firstChild) threatListOut.removeChild(threatListOut.firstChild);
+					if (!res || !res.ok) {
+						threatListOut.appendChild(E('p', { style: 'color:#c62828' }, '读取失败：' + ((res && res.error) || '未知错误')));
+						return;
+					}
+					var grid = E('div', { style: 'display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:2px 10px;max-height:260px;overflow:auto;font-family:monospace;font-size:12px;padding:8px;border:1px solid #ddd;border-radius:4px;background:#fafafa' });
+					var arr = res.elements || [];
+					for (var i = 0; i < arr.length; i++) grid.appendChild(E('span', {}, arr[i]));
+					threatListOut.appendChild(E('details', { open: 'open' }, [
+						E('summary', { style: 'cursor:pointer' }, '恶意 IP 明细（' + res.count + ' 条，只读）'),
+						grid
+					]));
+				}).catch(function(err) {
+					while (threatListOut.firstChild) threatListOut.removeChild(threatListOut.firstChild);
+					threatListOut.appendChild(E('p', { style: 'color:#c62828' }, '读取失败：' + rpcErr(err)));
+				}).then(function() { btnThreatList.disabled = false; });
+			}
+		}, '展开恶意 IP 明细');
+
+		var btnThreatRefresh = E('button', {
+			type: 'button', class: 'btn cbi-button cbi-button-action',
+			click: function() {
+				btnThreatRefresh.disabled = true;
+				callThreatStatus().then(function(res) {
+					updateThreat(res);
+				}).catch(function(err) {
+					note('刷新威胁状态失败：' + rpcErr(err), 'error');
+				}).then(function() { btnThreatRefresh.disabled = false; });
+			}
+		}, '刷新威胁状态');
+
+		var threatCard = E('div', { class: 'cbi-section' }, [
+			E('h3', {}, '威胁情报（只读）'),
+			threatBody,
+			E('div', { style: 'margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;align-items:center' }, [inpThreatIp, btnThreatLookup, btnThreatList, btnThreatRefresh]),
+			threatLookupOut,
+			threatListOut,
+			E('p', { class: 'cbi-section-descr', style: 'margin-top:8px' }, '恶意 IP 与 DPI 阻断域名由 GitHub Actions 每 6 小时生成，路由器自动同步并在校验失败时回滚。本面板只读，不会修改集合或阻断规则。')
 		]);
 
 		// ----- routing form -----
@@ -366,6 +502,7 @@ return view.extend({
 		]);
 
 		updateStatus(st);
+		updateThreat(threat);
 		poll.add(function() {
 			return callStatus().then(function(res) {
 				updateStatus(res);
@@ -373,6 +510,6 @@ return view.extend({
 			}).catch(function() { return true; });
 		}, 5);
 
-		return E('div', {}, [statusCard, routingCard, dnsQueryCard, logsCard]);
+		return E('div', {}, [statusCard, threatCard, routingCard, dnsQueryCard, logsCard]);
 	}
 });

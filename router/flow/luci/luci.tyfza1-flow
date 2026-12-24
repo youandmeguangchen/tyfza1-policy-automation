@@ -6,6 +6,10 @@ import { cursor } from 'uci';
 
 const BACKEND = '/usr/sbin/tyfza1-flow';
 const CFG_PKG = 'tyfza1_flow';
+const THREAT_STATE = '/root/tyfza1-threat-sync.last-success';
+const DPI_STATUS = '/proc/rtl9617c_dpi/status';
+const BAD_DST_SET = 'bad_dst_v4';
+const BAD_DST_CHAIN = 'bad_dst_enforce';
 
 function read_text(path) {
 	let f = open(path, 'r');
@@ -344,6 +348,197 @@ function read_logs() {
 	return { ok: r.ok, output: r.output };
 }
 
+function as_int(v) {
+	if (v == null || v == '')
+		return 0;
+	let n = int(v);
+	return n != null ? n : 0;
+}
+
+function ipv4_to_u32(ip) {
+	if (type(ip) != 'string')
+		return null;
+	let p = split(ip, '.');
+	if (length(p) != 4)
+		return null;
+	let n = 0;
+	for (let i = 0; i < 4; i++) {
+		if (!match(p[i], /^[0-9]{1,3}$/))
+			return null;
+		let o = int(p[i]);
+		if (o < 0 || o > 255)
+			return null;
+		n = n * 256 + o;
+	}
+	return n;
+}
+
+function u32_to_ipv4(n) {
+	let a = int(n / 16777216) % 256;
+	let b = int(n / 65536) % 256;
+	let c = int(n / 256) % 256;
+	let d = n % 256;
+	return '' + a + '.' + b + '.' + c + '.' + d;
+}
+
+function append_ipv4_range(start_s, end_s, vals, limit) {
+	let a = ipv4_to_u32(start_s);
+	let b = ipv4_to_u32(end_s);
+	if (a == null || b == null || b < a)
+		return false;
+	if (b - a + 1 > limit - length(vals))
+		return false;
+	for (let n = a; n <= b; n++)
+		push(vals, n);
+	return true;
+}
+
+function append_ipv4_prefix(addr, plen, vals, limit) {
+	let start = ipv4_to_u32(addr);
+	let len = int(plen);
+	if (start == null || len < 0 || len > 32)
+		return false;
+	let size = 1;
+	for (let i = len; i < 32; i++)
+		size = size * 2;
+	let base = int(start / size) * size;
+	return append_ipv4_range(u32_to_ipv4(base), u32_to_ipv4(base + size - 1), vals, limit);
+}
+
+function sort_u32(vals) {
+	for (let i = 1; i < length(vals); i++) {
+		let v = vals[i];
+		let j = i - 1;
+		while (j >= 0 && vals[j] > v) {
+			vals[j + 1] = vals[j];
+			j--;
+		}
+		vals[j + 1] = v;
+	}
+}
+
+function load_bad_dst_set() {
+	let r = run_cmd('nft -j list set inet fw4 ' + BAD_DST_SET + ' 2>/dev/null');
+	if (!r.ok || !length(r.output))
+		return { ok: false, error: '恶意 IP 集合 ' + BAD_DST_SET + ' 未加载' };
+	let doc;
+	try {
+		doc = json(r.output);
+	} catch (e) {
+		return { ok: false, error: '解析集合 JSON 失败: ' + e };
+	}
+	let items = (doc != null && type(doc) == 'object') ? doc['nftables'] : null;
+	if (type(items) != 'array')
+		return { ok: false, error: '解析集合 JSON 失败：缺少 nftables 数据' };
+	let elems = null;
+	for (let i = 0; i < length(items); i++) {
+		let it = items[i];
+		if (type(it) == 'object' && it['set'] != null && type(it['set']) == 'object') {
+			elems = it['set']['elem'];
+			break;
+		}
+	}
+	if (type(elems) != 'array')
+		return { ok: false, error: '集合 ' + BAD_DST_SET + ' 当前没有元素' };
+
+	let limit = 8192;
+	let vals = [];
+	for (let i = 0; i < length(elems); i++) {
+		let e = elems[i];
+		if (type(e) == 'string') {
+			if (index(e, '-') >= 0) {
+				let p = split(e, '-');
+				if (length(p) != 2 || !append_ipv4_range(p[0], p[1], vals, limit))
+					return { ok: false, error: '集合元素格式异常: ' + e };
+			} else if (index(e, '/') >= 0) {
+				let p = split(e, '/');
+				if (length(p) != 2 || !append_ipv4_prefix(p[0], p[1], vals, limit))
+					return { ok: false, error: '集合元素格式异常: ' + e };
+			} else {
+				let n = ipv4_to_u32(e);
+				if (n == null || length(vals) >= limit)
+					return { ok: false, error: '集合元素数量或格式异常' };
+				push(vals, n);
+			}
+		} else if (type(e) == 'object') {
+			let rg = e['range'];
+			let pf = e['prefix'];
+			if (type(rg) == 'array' && length(rg) == 2) {
+				if (!append_ipv4_range(rg[0], rg[1], vals, limit))
+					return { ok: false, error: '集合范围元素异常' };
+			} else if (type(pf) == 'object') {
+				if (!append_ipv4_prefix(pf['addr'], pf['len'], vals, limit))
+					return { ok: false, error: '集合前缀元素异常' };
+			} else {
+				return { ok: false, error: '不支持的集合元素类型' };
+			}
+		} else {
+			return { ok: false, error: '不支持的集合元素类型' };
+		}
+	}
+	sort_u32(vals);
+	let elements = [];
+	for (let i = 0; i < length(vals); i++)
+		push(elements, u32_to_ipv4(vals[i]));
+	return { ok: true, values: vals, elements: elements, raw_entries: length(elems) };
+}
+
+function threat_status_payload() {
+	let st = parse_kv(read_text(THREAT_STATE) || '');
+	let set = load_bad_dst_set();
+	let dpi = parse_kv(read_text(DPI_STATUS) || '');
+	let chain = run_cmd('nft list chain inet fw4 ' + BAD_DST_CHAIN + ' >/dev/null 2>&1');
+	let out = {
+		ok: true,
+		loaded: set.ok,
+		bad_dst_count: set.ok ? length(set.values) : 0,
+		bad_dst_raw_entries: set.ok ? set.raw_entries : 0,
+		bad_dst_expected: as_int(st['bad_dst_count']),
+		bad_dst_nft_sha256: st['bad_dst_nft_sha256'] || null,
+		bundle_sha256: st['bundle_sha256'] || null,
+		bad_dst_feeds: st['bad_dst_ip_feeds'] || '',
+		last_success: st['time'] || null,
+		rules_present: chain.ok,
+		dpi_available: dpi['enabled'] != null,
+		dpi_enabled: dpi['enabled'] === '1',
+		dpi_blocked_dom_rules: as_int(dpi['blocked_dom_rules']),
+		dpi_dom_rules: as_int(dpi['dom_rules']),
+		dpi_domains_expected: as_int(st['dpi_domains_count']),
+		dpi_blocked_flows: as_int(dpi['blocked_flows']),
+		dpi_blocked_pkts: as_int(dpi['blocked_pkts']),
+		dpi_blocked_bytes: as_int(dpi['blocked_bytes'])
+	};
+	if (!set.ok)
+		out.error = set.error;
+	return out;
+}
+
+function threat_list_payload() {
+	let set = load_bad_dst_set();
+	if (!set.ok)
+		return { ok: false, error: set.error };
+	return { ok: true, count: length(set.elements), elements: set.elements };
+}
+
+function threat_lookup_payload(req) {
+	let args = req.args || {};
+	let ip = args.ip != null ? trim('' + args.ip) : '';
+	if (!is_ipv4(ip))
+		return { ok: false, error: '请输入有效的 IPv4 地址' };
+	let set = load_bad_dst_set();
+	if (!set.ok)
+		return { ok: false, error: set.error };
+	let n = ipv4_to_u32(ip);
+	let matched = false;
+	for (let i = 0; i < length(set.values); i++) {
+		if (set.values[i] == n) {
+			matched = true;
+			break;
+		}
+	}
+	return { ok: true, ip: ip, matched: matched, count: length(set.values) };
+}
+
 return {
 	'luci.tyfza1-flow': {
 		status: {
@@ -376,6 +571,22 @@ return {
 		logs: {
 			call: function() {
 				return read_logs();
+			}
+		},
+		threat_status: {
+			call: function() {
+				return threat_status_payload();
+			}
+		},
+		threat_list: {
+			call: function() {
+				return threat_list_payload();
+			}
+		},
+		threat_lookup: {
+			args: { ip: '' },
+			call: function(req) {
+				return threat_lookup_payload(req);
 			}
 		}
 	}
