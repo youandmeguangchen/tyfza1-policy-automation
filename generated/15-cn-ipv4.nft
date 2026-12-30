@@ -1,7 +1,7 @@
 ## 中国大陆 IPv4 网段表（供策略路由 CN 直连判断）
 ## 来源: APNIC delegated-apnic-latest (https://ftp.apnic.net/stats/apnic/delegated-apnic-latest)
 ## APNIC entries=8800; collapsed_prefixes=5497
-## APNIC raw sha256=c02c639faefc50cf253579c2236d36d291107fd4d6ba6a113c586b2a575d5cb2
+## APNIC raw sha256=f9cc217ca1010f04f5f7d62f68ef3b4e0ab2b0bf28406f9db0f3f365c7bec16f
 set cn_ipv4 {
 	type ipv4_addr
 	flags interval
